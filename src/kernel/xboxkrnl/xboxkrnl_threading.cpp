@@ -1142,8 +1142,21 @@ void KeInitializeApc_entry(ppc_ptr_t<XAPC> apc, mapped_void thread_ptr, mapped_v
 
 u32 KeInsertQueueApc_entry(ppc_ptr_t<XAPC> apc, mapped_void arg1, mapped_void arg2,
                            u32 priority_increment) {
-  return xeKeInsertQueueApc(apc.host_address(), arg1.guest_address(), arg2.guest_address(),
-                            priority_increment, current_ppc_context());
+  const uint32_t thread_ptr = apc->thread_ptr;
+  const bool user_mode = apc->apc_mode == 1;
+  const uint32_t result =
+      xeKeInsertQueueApc(apc.host_address(), arg1.guest_address(), arg2.guest_address(),
+                         priority_increment, current_ppc_context());
+  // A user APC ends the thread's alertable wait, as NtQueueApcThread's does. Without it the thread slept its wait out:
+  // the XDK's USB microphone library (2.0.8276) queues each read's completion here from the USB stack's thread, and
+  // Rock Band 2's title update keeps two reads of 2 ms and sleeps 10 ms at most between them, so recording was dropped.
+  if (result && user_mode) {
+    auto object = REX_KERNEL_OBJECTS()->LookupObjectByGuestObject(thread_ptr);
+    if (object && object->type() == XObject::Type::Thread) {
+      static_cast<XThread*>(object.get())->thread()->QueueUserCallback([]() {});
+    }
+  }
+  return result;
 }
 
 u32 KeRemoveQueueApc_entry(ppc_ptr_t<XAPC> apc) {
