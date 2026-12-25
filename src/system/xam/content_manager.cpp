@@ -261,6 +261,9 @@ void ContentManager::ListContentPackages(uint32_t device_id, uint32_t title_id,
       continue;
     }
     auto path = rex::to_path(line);
+    if (path.is_relative()) {
+      path = rex::filesystem::GetExecutableFolder() / path;  // a game kept in one folder with its packages
+    }
     if (!std::filesystem::is_regular_file(path, ec)) {
       ++missing;
       continue;
