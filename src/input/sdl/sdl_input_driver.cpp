@@ -463,6 +463,23 @@ bool IsPs3Guitar(uint16_t vendor, uint16_t product) {
   return REXCVAR_GET(guitar_ps3_protocol) && vendor == 0x12BA && product == 0x0100;
 }
 
+// A Rock Band drum kit for the Wii or the PlayStation 3, or the MIDI Pro-Adapter as one: with each hit it reports what
+// was hit, a pad (L3) or a cymbal (R3), and the second pedal on R1; an Xbox 360 kit reports them on the right stick's
+// click, the right shoulder and the left stick's click.
+bool IsPs3RockBandDrums(uint16_t vendor, uint16_t product) {
+  return (vendor == 0x12BA && (product == 0x0210 || product == 0x0218)) ||
+         (vendor == 0x1BAD && (product == 0x0005 || product == 0x3110 || product == 0x3138));
+}
+
+uint8_t XboxDrumButton(uint8_t button) {
+  switch (button) {
+    case SDL_GAMEPAD_BUTTON_LEFT_STICK: return SDL_GAMEPAD_BUTTON_RIGHT_STICK;
+    case SDL_GAMEPAD_BUTTON_RIGHT_STICK: return SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER;
+    case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: return SDL_GAMEPAD_BUTTON_LEFT_STICK;
+    default: return button;
+  }
+}
+
 // Its mapping with yellow and blue put right. SDL's own has x:b2 and y:b3; any other (swapped already, when the guitar
 // reconnects, or one from hid_mappings_file) stays as it is.
 void MapPs3Guitar(SDL_JoystickID id, const char* guid) {
@@ -1325,6 +1342,11 @@ void SDLInputDriver::OnControllerDeviceAddedLocked(const SDL_Event& event) {
     state.whammy_unknown = true;
     state.state.gamepad.thumb_rx = INT16_MIN;
   }
+  if (IsPs3RockBandDrums(SDL_GetGamepadVendor(controller), SDL_GetGamepadProduct(controller))) {
+    state.ps3_drums = true;
+    REXLOG_INFO("SDL OnControllerDeviceAdded: a Rock Band drum kit for the Wii or the PlayStation 3: its pad and cymbal "
+                "signals as an Xbox 360 kit's.");
+  }
   if (IsGameInputRockBandGuitar(controller)) {
     // Played as an Xbox 360 guitar: its tilt as the right stick's Y (the report's byte, or SDL's button without this
     // driver's GameInput), its right shoulder, pickup selector and lower frets' trigger left out.
@@ -1491,10 +1513,11 @@ void SDLInputDriver::OnControllerDeviceButtonChangedLocked(const SDL_Event& even
     return;
   }
   // The controller's own button; the guest's follow from gamepad_remap (the standard layout by default).
+  const uint8_t button = controller.ps3_drums ? XboxDrumButton(event.gbutton.button) : event.gbutton.button;
   if (event.gbutton.down) {
-    controller.physical_buttons |= Bit(event.gbutton.button);
+    controller.physical_buttons |= Bit(button);
   } else {
-    controller.physical_buttons &= ~Bit(event.gbutton.button);
+    controller.physical_buttons &= ~Bit(button);
   }
   ApplyRemap(controller);
   controller.state_changed = true;

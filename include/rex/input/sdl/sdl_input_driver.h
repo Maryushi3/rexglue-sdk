@@ -116,6 +116,8 @@ class SDLInputDriver final : public InputDriver, public rex::ui::WindowListener 
     // them). Its tilt, which SDL gives as the right shoulder past a fixed point, is the report's byte, read through
     // `gip_device` (the GameInput device, gameinput_instruments.h; null: SDL's button stands for it, on or off).
     bool gip_guitar;
+    // A Rock Band drum kit for the Wii or the PlayStation 3 (SDL's PS3 protocol).
+    bool ps3_drums = false;
     // A plain controller read through GameInput (IsGameInputGamepad): left out of the devices while another driver
     // reads one of the same USB IDs (EnumerateDevices), the last answer kept for the log.
     bool gameinput_gamepad;
