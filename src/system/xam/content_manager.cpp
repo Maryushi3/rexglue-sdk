@@ -306,6 +306,13 @@ void ContentManager::ListContentPackages(uint32_t device_id, uint32_t title_id,
               std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
 }
 
+std::vector<std::filesystem::path> ContentManager::ContentPackageFiles() const {
+  std::lock_guard lock(content_packages_mutex_);
+  std::vector<std::filesystem::path> files;
+  for (const auto& package : content_packages_) files.push_back(package.second);
+  return files;
+}
+
 std::filesystem::path ContentManager::ContentPackageFile(const std::string& file_name) const {
   std::lock_guard lock(content_packages_mutex_);
   auto it = content_packages_.find(file_name);

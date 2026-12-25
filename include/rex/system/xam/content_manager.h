@@ -202,6 +202,9 @@ class ContentManager {
   // turned on); without the file nothing changes.
   static constexpr const char* kContentPackagesFileName = "content_packages.txt";
 
+  // The files of the content packages list, as listed last.
+  std::vector<std::filesystem::path> ContentPackageFiles() const;
+
  private:
   // The packages of the list (ListContent fills it): the file name the guest knows each by -> its file.
   void ListContentPackages(uint32_t device_id, uint32_t title_id,
