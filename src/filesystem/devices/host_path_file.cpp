@@ -11,6 +11,7 @@
 
 #include <rex/filesystem/devices/host_path_entry.h>
 #include <rex/filesystem/devices/host_path_file.h>
+#include <rex/filesystem/read_ahead.h>
 
 namespace rex::filesystem {
 
@@ -30,7 +31,9 @@ X_STATUS HostPathFile::ReadSync(std::span<uint8_t> buffer, size_t byte_offset,
     return X_STATUS_ACCESS_DENIED;
   }
 
+  SlowReadLog slow_read_log(file_handle_->path(), byte_offset, buffer.size());
   if (file_handle_->Read(byte_offset, buffer.data(), buffer.size(), out_bytes_read)) {
+    ReadAhead(file_handle_->path(), byte_offset, *out_bytes_read);
     return X_STATUS_SUCCESS;
   } else {
     return X_STATUS_END_OF_FILE;

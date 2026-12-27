@@ -12,6 +12,7 @@
 #include <rex/filesystem/devices/stfs_container_device.h>
 #include <rex/filesystem/devices/stfs_container_entry.h>
 #include <rex/filesystem/devices/stfs_container_file.h>
+#include <rex/filesystem/read_ahead.h>
 
 #include <algorithm>
 #include <cmath>
@@ -41,6 +42,7 @@ X_STATUS StfsContainerFile::ReadSync(std::span<uint8_t> buffer, size_t byte_offs
 
   // The package's files share its host file: one read at a time (StfsContainerDevice::io_mutex).
   auto* device = static_cast<StfsContainerDevice*>(entry_->device());
+  SlowReadLog slow_read_log(device->host_path(), byte_offset, remaining_length);
   std::lock_guard lock(device->io_mutex());
   device->ResolveBlocks(entry_);
 
@@ -59,6 +61,10 @@ X_STATUS StfsContainerFile::ReadSync(std::span<uint8_t> buffer, size_t byte_offs
     auto& file = entry_->files()->at(record.file);
     rex::filesystem::Seek(file, record.offset + read_offset, SEEK_SET);
     auto num_read = fread(p, 1, read_length, file);
+
+    if (device->is_single_file()) {
+      ReadAhead(device->host_path(), record.offset + read_offset, num_read);
+    }
 
     *out_bytes_read += num_read;
     p += num_read;

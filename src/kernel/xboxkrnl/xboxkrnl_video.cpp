@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <string>
 
 #include <rex/cvar.h>
@@ -32,6 +33,9 @@
 #include <rex/system/kernel_state.h>
 #include <rex/system/xtypes.h>
 #include <rex/ui/flags.h>
+
+REXCVAR_DEFINE_DOUBLE(log_long_frames_ms, 0.0, "Kernel",
+                      "Log the game's frames that take this many milliseconds or longer (0 = off)");
 
 namespace {
 // Display gamma type: 0 - linear, 1 - sRGB (CRT), 2 - BT.709 (HDTV), 3 - power
@@ -424,6 +428,16 @@ void VdSwap_entry(mapped_void buffer_ptr,      // ptr into primary ringbuffer
                   mapped_u32 texture_format_ptr, mapped_u32 color_space_ptr, mapped_u32 width,
                   mapped_u32 height) {
   // All of these parameters are REQUIRED.
+  if (const double limit_ms = REXCVAR_GET(log_long_frames_ms); limit_ms > 0.0) {
+    static std::chrono::steady_clock::time_point last_swap{};
+    const auto now = std::chrono::steady_clock::now();
+    const double ms = std::chrono::duration<double, std::milli>(now - last_swap).count();
+    if (last_swap != std::chrono::steady_clock::time_point{} && ms >= limit_ms) {
+      REXKRNL_INFO("Long frame: {:.1f} ms since the frame before", ms);
+    }
+    last_swap = now;
+  }
+
   assert(buffer_ptr);
   assert(fetch_ptr);
   assert(frontbuffer_ptr);

@@ -50,6 +50,9 @@ class StfsContainerDevice : public Device {
   uint32_t attributes() const override { return 0; }
   uint32_t component_name_max_length() const override { return 40; }
   const StfsHeader& header() const { return header_; }
+  const std::filesystem::path& host_path() const { return host_path_; }
+  // An STFS package is one host file; an SVOD one keeps its data in several beside it.
+  bool is_single_file() const { return header_.metadata.volume_type == XContentVolumeType::kStfs; }
 
   // Reads and validates the StfsHeader from an STFS package file without
   // mounting the device. Returns nullptr if the file is missing, too small,
