@@ -42,6 +42,10 @@ constexpr float kPad = 24.0f, kKeyWidth = 50.0f, kKeyHeight = 42.0f, kKeyGap = 6
 constexpr float kFieldHeight = 46.0f, kLegendHeight = 22.0f, kLegendGap = 6.0f;
 constexpr float kTitleEm = 18.0f, kDescriptionEm = 13.5f, kTextEm = 19.0f, kKeyEm = 18.0f, kWordEm = 13.0f;
 constexpr float kLegendEm = 12.5f;
+// A search's list, right of the keys.
+constexpr float kListGap = 22.0f, kListWidth = 430.0f, kItemHeight = 46.0f, kItemGap = 3.0f;
+constexpr float kItemTitleEm = 15.5f, kItemDetailEm = 12.0f;
+constexpr int kItemsShown = 6;
 
 // A held direction, X, LB or RB repeats: first after kRepeatDelay, then every kRepeatInterval.
 constexpr auto kRepeatDelay = std::chrono::milliseconds(380);
@@ -51,12 +55,15 @@ constexpr auto kKeyboardGrace = std::chrono::milliseconds(200);
 constexpr int16_t kStickPushed = 20000;
 constexpr uint8_t kTriggerPulled = 100;
 
-// The key sets: [symbols][shift][row], ten characters a row.
-constexpr const char* kSets[2][2][kCharRows] = {
+// The key sets: [set][shift][row], ten characters a row. The third is optional.
+constexpr int kSetCount = 3;
+constexpr const char* kSets[kSetCount][2][kCharRows] = {
     {{"1234567890", "qwertyuiop", "asdfghjkl'", "zxcvbnm,.-"},
      {"1234567890", "QWERTYUIOP", "ASDFGHJKL\"", "ZXCVBNM!?_"}},
     {{"!?@#$%&*()", "áéíóúüñçß¿", "àèìòùâêîôû", "äëïö+=/:;¡"},
      {"!?@#$%&*()", "ÁÉÍÓÚÜÑÇß¿", "ÀÈÌÒÙÂÊÎÔÛ", "ÄËÏÖ+=/:;¡"}},
+    {{"ąćęłńóśźżđ", "áčďéěíňřšť", "úůýžľĺŕăâî", "șțőűğışøåæ"},
+     {"ĄĆĘŁŃÓŚŹŻĐ", "ÁČĎÉĚÍŇŘŠŤ", "ÚŮÝŽĽĹŔĂÂÎ", "ȘȚŐŰĞİŞØÅÆ"}},
 };
 
 // The last row's keys, and how many columns each takes (ten in all).
@@ -72,22 +79,23 @@ struct Texts {
   const char* caret;
   const char* done;
   const char* cancel;
+  const char* results;
 };
 
 // XLanguage (OverlayLanguage()) -> texts; the others (Korean, Chinese, Polish, Russian) get English.
 const Texts& TextsFor(uint32_t language) {
-  static const Texts kEnglish = {"Select", "Erase", "Space", "Shift", "Symbols", "Cursor", "Done", "Cancel"};
-  static const Texts kJapanese = {"選択", "削除", "スペース", "シフト", "記号", "カーソル", "決定", "キャンセル"};
+  static const Texts kEnglish = {"Select", "Erase", "Space", "Shift", "Symbols", "Cursor", "Done", "Cancel", "Results"};
+  static const Texts kJapanese = {"選択", "削除", "スペース", "シフト", "記号", "カーソル", "決定", "キャンセル", "結果"};
   static const Texts kGerman = {"Auswählen", "Löschen",  "Leerzeichen", "Umschalt",
-                                "Symbole",   "Cursor",   "Fertig",      "Abbrechen"};
+                                "Symbole",   "Cursor",   "Fertig",      "Abbrechen", "Treffer"};
   static const Texts kFrench = {"Sélectionner", "Effacer", "Espace", "Maj", "Symboles", "Curseur", "Terminer",
-                                "Annuler"};
+                                "Annuler", "Résultats"};
   static const Texts kSpanish = {"Seleccionar", "Borrar", "Espacio", "Mayús", "Símbolos", "Cursor", "Aceptar",
-                                 "Cancelar"};
+                                 "Cancelar", "Resultados"};
   static const Texts kItalian = {"Seleziona", "Cancella", "Spazio", "Maiusc", "Simboli", "Cursore", "Fine",
-                                 "Annulla"};
+                                 "Annulla", "Risultati"};
   static const Texts kPortuguese = {"Selecionar", "Apagar", "Espaço", "Maiúsc", "Símbolos", "Cursor", "Concluir",
-                                    "Cancelar"};
+                                    "Cancelar", "Resultados"};
   switch (language) {
     case 2:
       return kJapanese;
@@ -106,17 +114,17 @@ const Texts& TextsFor(uint32_t language) {
   }
 }
 
-using KeySets = std::array<std::array<std::array<std::u16string, kCharRows>, 2>, 2>;
+using KeySets = std::array<std::array<std::array<std::u16string, kCharRows>, 2>, kSetCount>;
 
 const KeySets& Sets() {
   static const KeySets sets = [] {
     KeySets result;
-    for (int symbols = 0; symbols < 2; ++symbols) {
+    for (int set = 0; set < kSetCount; ++set) {
       for (int shift = 0; shift < 2; ++shift) {
         for (int row = 0; row < kCharRows; ++row) {
-          std::u16string keys = rex::string::to_utf16(kSets[symbols][shift][row]);
+          std::u16string keys = rex::string::to_utf16(kSets[set][shift][row]);
           keys.resize(kColumns, u' ');
-          result[symbols][shift][row] = std::move(keys);
+          result[set][shift][row] = std::move(keys);
         }
       }
     }
@@ -169,9 +177,11 @@ class KeyboardPrompt::Impl {
     index_ = 0;
     nav_x_ = 0.5f;
     edited_ = opened_;
+    Search();
   }
 
   std::string text() const { return rex::string::to_utf8(text_); }
+  size_t chosen() const { return size_t(item_); }
 
   Result Draw(ImGuiIO& io) {
     now_ = Clock::now();
@@ -182,6 +192,37 @@ class KeyboardPrompt::Impl {
   }
 
  private:
+  // --- A search.
+
+  bool searches() const { return bool(params_.search); }
+
+  void Search() {
+    if (!searches()) {
+      return;
+    }
+    items_ = params_.search(text());
+    item_ = 0;
+    first_ = 0;
+    in_list_ = in_list_ && !items_.empty();
+  }
+
+  void MoveItem(int by) {
+    if (items_.empty()) {
+      return;
+    }
+    item_ = std::clamp(item_ + by, 0, int(items_.size()) - 1);
+    first_ = std::clamp(first_, std::max(0, item_ - kItemsShown + 1), item_);
+  }
+
+  // Start, Done: the text is all there is, or an item of the list is to be chosen.
+  void Accept() {
+    if (!searches() || (!items_.empty() && (in_list_ || items_.size() == 1))) {
+      result_ = Result::kAccepted;
+    } else {
+      in_list_ = !items_.empty();
+    }
+  }
+
   // --- The text.
 
   void Insert(char16_t c) {
@@ -191,12 +232,14 @@ class KeyboardPrompt::Impl {
     text_.insert(caret_, 1, c);
     ++caret_;
     edited_ = now_;
+    Search();
   }
 
   void Erase() {
     if (caret_ > 0) {
       text_.erase(caret_ - 1, 1);
       --caret_;
+      Search();
     }
     edited_ = now_;
   }
@@ -204,6 +247,7 @@ class KeyboardPrompt::Impl {
   void EraseAfter() {
     if (caret_ < text_.size()) {
       text_.erase(caret_, 1);
+      Search();
     }
     edited_ = now_;
   }
@@ -233,8 +277,17 @@ class KeyboardPrompt::Impl {
   }
 
   void Move(int dx, int dy) {
+    if (in_list_) {
+      MoveItem(dy);
+      in_list_ = dx == 0;
+      return;
+    }
     if (dx) {
       int count = KeysIn(row_);
+      if (dx > 0 && index_ == count - 1 && !items_.empty()) {
+        in_list_ = true;
+        return;
+      }
       index_ = (index_ + dx + count) % count;
       float x, width;
       Span(row_, index_, x, width);
@@ -255,9 +308,11 @@ class KeyboardPrompt::Impl {
     }
   }
 
+  void NextSet() { set_ = (set_ + 1) % (params_.more_letters ? kSetCount : kSetCount - 1); }
+
   void Press(int row, int index) {
     if (row < kCharRows) {
-      Insert(Sets()[symbols_][shift_][row][index]);
+      Insert(Sets()[set_][shift_][row][index]);
       return;
     }
     switch (index) {
@@ -265,7 +320,7 @@ class KeyboardPrompt::Impl {
         shift_ = !shift_;
         break;
       case kSet:
-        symbols_ = !symbols_;
+        NextSet();
         break;
       case kSpace:
         Insert(u' ');
@@ -280,7 +335,7 @@ class KeyboardPrompt::Impl {
         Erase();
         break;
       case kDone:
-        result_ = Result::kAccepted;
+        Accept();
         break;
     }
   }
@@ -325,6 +380,7 @@ class KeyboardPrompt::Impl {
       return;
     }
     uint32_t fired = 0;
+    const uint32_t pressed = held & ~previous_;
     for (uint32_t i = 0; i < kPadBits; ++i) {
       uint32_t bit = 1u << i;
       if (!(held & bit)) {
@@ -344,15 +400,23 @@ class KeyboardPrompt::Impl {
     if (fired & kPadDown) Move(0, 1);
     if (fired & kPadLeft) Move(-1, 0);
     if (fired & kPadRight) Move(1, 0);
-    if (fired & kPadA) Press(row_, index_);
+    if ((fired & kPadA) && in_list_) {
+      Accept();
+    } else if (fired & kPadA) {
+      Press(row_, index_);
+    }
     if (fired & kPadX) Erase();
     if (fired & kPadY) Insert(u' ');
-    if (fired & kPadLB) MoveCaret(-1);
-    if (fired & kPadRB) MoveCaret(1);
+    if (searches()) {
+      if (pressed & (kPadLB | kPadRB)) in_list_ = !in_list_ && !items_.empty();
+    } else {
+      if (fired & kPadLB) MoveCaret(-1);
+      if (fired & kPadRB) MoveCaret(1);
+    }
     if (fired & kPadLT) shift_ = !shift_;
-    if (fired & kPadRT) symbols_ = !symbols_;
+    if (fired & kPadRT) NextSet();
     if (fired & kPadStart) {
-      result_ = Result::kAccepted;
+      Accept();
     } else if (fired & kPadB) {
       result_ = Result::kCancelled;
     }
@@ -374,8 +438,16 @@ class KeyboardPrompt::Impl {
     if (ImGui::IsKeyPressed(ImGuiKey_RightArrow, true)) MoveCaret(1);
     if (ImGui::IsKeyPressed(ImGuiKey_Home, false)) MoveCaret(-int(text_.size()));
     if (ImGui::IsKeyPressed(ImGuiKey_End, false)) MoveCaret(int(text_.size()));
+    if (searches()) {
+      if (ImGui::IsKeyPressed(ImGuiKey_UpArrow, true)) MoveItem(-1);
+      if (ImGui::IsKeyPressed(ImGuiKey_DownArrow, true)) MoveItem(1);
+      if (ImGui::IsKeyPressed(ImGuiKey_PageUp, true)) MoveItem(-kItemsShown);
+      if (ImGui::IsKeyPressed(ImGuiKey_PageDown, true)) MoveItem(kItemsShown);
+    }
     if (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false)) {
-      result_ = Result::kAccepted;
+      // The item marked in the list, the first one unless moved.
+      in_list_ = in_list_ || !items_.empty();
+      Accept();
     } else if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
       result_ = Result::kCancelled;
     }
@@ -391,7 +463,7 @@ class KeyboardPrompt::Impl {
       return {{{"Enter"}, false, kNone, texts.done}, {{"Esc"}, false, kNone, texts.cancel}};
     }
     return {{{"A"}, true, kGreen, texts.select},      {{"X"}, true, kBlue, texts.erase},
-            {{"Y"}, true, kYellow, texts.space},      {{"LB", "RB"}, false, kNone, texts.caret},
+            {{"Y"}, true, kYellow, texts.space},      {{"LB", "RB"}, false, kNone, searches() ? texts.results : texts.caret},
             {{"LT"}, false, kNone, texts.shift},      {{"RT"}, false, kNone, texts.symbols},
             {{"START"}, false, kNone, texts.done},    {{"B"}, true, kRed, texts.cancel}};
   }
@@ -445,7 +517,8 @@ class KeyboardPrompt::Impl {
     const Texts& texts = TextsFor(OverlayLanguage());
     // Scaled with the screen's height, and down again for a window too narrow for the card.
     float scale = Painter::ScaleFor(io);
-    const float card_width_720 = kColumns * kKeyWidth + (kColumns - 1) * kKeyGap + kPad * 2.0f;
+    const float list_720 = searches() ? kListGap + kListWidth : 0.0f;
+    const float card_width_720 = kColumns * kKeyWidth + (kColumns - 1) * kKeyGap + kPad * 2.0f + list_720;
     scale = std::min(scale, io.DisplaySize.x / (card_width_720 + 16.0f));
     Painter back(drawer_, ImGui::GetBackgroundDrawList(), scale);
     const DialogStyle& s = back.style();
@@ -454,7 +527,8 @@ class KeyboardPrompt::Impl {
     const float key_step = back.Px(kKeyWidth + kKeyGap);
     const float row_step = back.Px(kKeyHeight + kKeyGap);
     const float inner = back.Px(kColumns * kKeyWidth + (kColumns - 1) * kKeyGap);
-    const float width = inner + pad * 2.0f;
+    const float whole = inner + back.Px(list_720);  // the keys and the list
+    const float width = whole + pad * 2.0f;
 
     // The legend's lines: as many hints as fit in each.
     std::vector<Hint> hints = Hints(texts);
@@ -467,7 +541,7 @@ class KeyboardPrompt::Impl {
       for (size_t i = 0; i < hints.size(); ++i) {
         hint_widths.push_back(HintWidth(back, hints[i]));
         float needed = (i > first ? gap : 0.0f) + hint_widths[i];
-        if (i > first && used + needed > inner) {
+        if (i > first && used + needed > whole) {
           lines.emplace_back(first, i);
           first = i;
           used = hint_widths[i];
@@ -525,6 +599,10 @@ class KeyboardPrompt::Impl {
       y += p.Px(14.0f);
     }
 
+    if (searches()) {
+      PaintList(p, io, ImVec2(x0 + inner + p.Px(kListGap), y), p.Px(kListWidth),
+                p.Px(kFieldHeight) + p.Px(14.0f) + keys_height);
+    }
     PaintField(p, ImVec2(x0, y), inner);
     y += p.Px(kFieldHeight) + p.Px(14.0f);
 
@@ -542,13 +620,14 @@ class KeyboardPrompt::Impl {
         bool hovered = ImGui::IsItemHovered();
         ImGui::PopID();
         if (clicked) {
+          in_list_ = false;
           row_ = row;
           index_ = index;
           nav_x_ = column + columns * 0.5f;
           Press(row, index);
         }
-        bool selected = row == row_ && index == index_;
-        bool lit = row == kCharRows && ((index == kShift && shift_) || (index == kSet && symbols_));
+        bool selected = !in_list_ && row == row_ && index == index_;
+        bool lit = row == kCharRows && ((index == kShift && shift_) || (index == kSet && set_ != 0));
         p.Rect(key_min, key_max, selected ? s.accent : hovered ? s.hover : s.raised, kKeyRounding);
         if (lit && !selected) {
           p.Border(key_min, key_max, s.accent, kKeyRounding);
@@ -556,7 +635,7 @@ class KeyboardPrompt::Impl {
         const ImVec4& ink = selected ? s.on_accent : (lit || (row == kCharRows && index == kDone)) ? s.accent : s.text;
         if (row < kCharRows) {
           KeyLabel(p, Font::kSemiBold, kKeyEm, key_min, key_max, ink,
-                   rex::string::to_utf8(std::u16string_view(&sets[symbols_][shift_][row][index], 1)));
+                   rex::string::to_utf8(std::u16string_view(&sets[set_][shift_][row][index], 1)));
           continue;
         }
         ImVec2 center((key_min.x + key_max.x) * 0.5f, (key_min.y + key_max.y) * 0.5f);
@@ -567,7 +646,7 @@ class KeyboardPrompt::Impl {
             KeyLabel(p, Font::kSemiBold, kWordEm, key_min, key_max, ink, texts.shift);
             break;
           case kSet:
-            KeyLabel(p, Font::kSemiBold, kWordEm + 1.0f, key_min, key_max, ink, symbols_ ? "abc" : "#+=");
+            KeyLabel(p, Font::kSemiBold, kWordEm + 1.0f, key_min, key_max, ink, set_ == 0 ? "#+=" : set_ == 1 && params_.more_letters ? "ąčő" : "abc");
             break;
           case kSpace:
             KeyLabel(p, Font::kSemiBold, kWordEm, key_min, key_max, ink, texts.space);
@@ -607,7 +686,7 @@ class KeyboardPrompt::Impl {
       for (size_t i = first; i < last; ++i) {
         line_width += hint_widths[i] + (i > first ? gap : 0.0f);
       }
-      float x = x0 + std::max(0.0f, (inner - line_width) * 0.5f);
+      float x = x0 + std::max(0.0f, (whole - line_width) * 0.5f);
       for (size_t i = first; i < last; ++i) {
         DrawHint(p, hints[i], ImVec2(x, y));
         x += hint_widths[i] + gap;
@@ -617,6 +696,61 @@ class KeyboardPrompt::Impl {
 
     ImGui::End();
     ImGui::PopStyleVar();
+  }
+
+  // What the search found, and which one is marked.
+  void PaintList(const Painter& p, ImGuiIO& io, ImVec2 pos, float width, float height) {
+    const DialogStyle& s = p.style();
+    if (items_.empty()) {
+      const std::string& note = text_.empty() ? params_.search_hint : params_.search_nothing;
+      float note_width = p.Measure(Font::kRegular, kItemTitleEm, note);
+      p.Text(Font::kRegular, kItemTitleEm,
+             ImVec2(pos.x + (width - note_width) * 0.5f, pos.y + (height - p.LineHeight(kItemTitleEm)) * 0.5f), s.muted,
+             note);
+      return;
+    }
+    const int count = int(items_.size());
+    const float step = p.Px(kItemHeight + kItemGap), bar = p.Px(4.0f);
+    const float item_width = count > kItemsShown ? width - bar - p.Px(8.0f) : width;
+    if (io.MouseWheel != 0.0f && count > kItemsShown &&
+        ImGui::IsMouseHoveringRect(pos, ImVec2(pos.x + width, pos.y + height))) {
+      first_ = std::clamp(first_ - int(std::round(io.MouseWheel)) * 2, 0, count - kItemsShown);
+      item_ = std::clamp(item_, first_, first_ + kItemsShown - 1);
+    }
+    for (int i = first_; i < std::min(count, first_ + kItemsShown); ++i) {
+      ImVec2 min(pos.x, pos.y + float(i - first_) * step);
+      ImVec2 max(min.x + item_width, min.y + p.Px(kItemHeight));
+      ImGui::SetCursorScreenPos(min);
+      ImGui::PushID(1000 + i - first_);
+      const bool clicked = ImGui::InvisibleButton("##item", ImVec2(max.x - min.x, max.y - min.y));
+      const bool hovered = ImGui::IsItemHovered();
+      ImGui::PopID();
+      const bool selected = in_list_ && i == item_;
+      p.Rect(min, max, selected ? s.accent : hovered ? s.hover : s.raised, kKeyRounding);
+      if (i == item_ && !selected) {
+        p.Border(min, max, s.accent, kKeyRounding);
+      }
+      const float left = min.x + p.Px(12.0f), room = item_width - p.Px(24.0f);
+      const float lines = p.LineHeight(kItemTitleEm) + p.LineHeight(kItemDetailEm);
+      const float top = min.y + (max.y - min.y - lines) * 0.5f;
+      p.Text(Font::kSemiBold, kItemTitleEm, ImVec2(left, top), selected ? s.on_accent : s.text,
+             p.Ellipsize(Font::kSemiBold, kItemTitleEm, items_[size_t(i)].title, room));
+      p.Text(Font::kRegular, kItemDetailEm, ImVec2(left, top + p.LineHeight(kItemTitleEm)),
+             selected ? s.on_accent : s.muted,
+             p.Ellipsize(Font::kRegular, kItemDetailEm, items_[size_t(i)].detail, room));
+      if (clicked) {
+        item_ = i;
+        in_list_ = true;
+        Accept();
+      }
+    }
+    if (count > kItemsShown) {
+      const float track = float(kItemsShown) * step - p.Px(kItemGap);
+      const float thumb = std::max(p.Px(18.0f), track * float(kItemsShown) / float(count));
+      const float y = pos.y + (track - thumb) * float(first_) / float(count - kItemsShown);
+      p.Rect(ImVec2(pos.x + width - bar, pos.y), ImVec2(pos.x + width, pos.y + track), s.raised, 2.0f);
+      p.Rect(ImVec2(pos.x + width - bar, y), ImVec2(pos.x + width, y + thumb), s.muted, 2.0f);
+    }
   }
 
   // The text with its caret, and how much of the game's buffer it fills.
@@ -684,7 +818,13 @@ class KeyboardPrompt::Impl {
   int index_ = 0;
   float nav_x_ = 0.0f;
   bool shift_ = false;
-  bool symbols_ = false;
+  int set_ = 0;
+
+  // A search's items, the marked one and the first one shown; whether the controller's cursor is in the list.
+  std::vector<KeyboardPromptItem> items_;
+  int item_ = 0;
+  int first_ = 0;
+  bool in_list_ = false;
 
   bool has_controller_ = false;
   bool primed_ = false;
@@ -703,6 +843,10 @@ KeyboardPrompt::Result KeyboardPrompt::Draw(ImGuiIO& io) {
 
 std::string KeyboardPrompt::text() const {
   return impl_->text();
+}
+
+size_t KeyboardPrompt::chosen() const {
+  return impl_->chosen();
 }
 
 }  // namespace rex::ui

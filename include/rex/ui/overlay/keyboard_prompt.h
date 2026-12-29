@@ -12,6 +12,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include <rex/input/input.h>
 
@@ -32,8 +33,18 @@ class ImGuiDrawer;
 // - The keyboard: typed as text; Backspace, Delete, the arrows, Home and End edit it, Enter accepts, Escape cancels.
 // - The mouse: a click on a key.
 //
+// With KeyboardPromptParams::search it is a search: what matches the text is listed beside the keys, again after every
+// change, and one of the list's items is chosen. LB and RB (or going right past the last key) move between the keys and
+// the list, A chooses the item under the cursor, Start and Done choose the only one or go to the list; on a keyboard the
+// up and down arrows move in the list while typing and Enter chooses; a click on an item chooses it.
+//
 // The dialog that owns it (xam_ui.cpp's, which holds the guest's input blocked) calls Draw() in every frame until it
 // returns something other than kOpen.
+struct KeyboardPromptItem {
+  std::string title;   // UTF-8, as the next.
+  std::string detail;  // A second, smaller line.
+};
+
 struct KeyboardPromptParams {
   std::string title;        // UTF-8, as the two below.
   std::string description;
@@ -43,6 +54,12 @@ struct KeyboardPromptParams {
   // A user's controllers, without the keyboard's pad (InputSystem::GetControllersForUI): false when none answers.
   // Empty: keyboard and mouse only.
   std::function<bool(uint32_t user_index, rex::input::X_INPUT_GAMEPAD& gamepad)> read;
+  // A search: what matches a text (UTF-8), the best first. Called on the UI thread, at the start and after each change.
+  std::function<std::vector<KeyboardPromptItem>(const std::string& text)> search;
+  std::string search_hint;     // In place of the list while there is no text,
+  std::string search_nothing;  // and when nothing matches.
+  // A third set of keys: the letters of Polish and other languages that the symbols' set does not have.
+  bool more_letters = false;
 };
 
 class KeyboardPrompt {
@@ -57,6 +74,8 @@ class KeyboardPrompt {
 
   // The text as it is now, UTF-8.
   std::string text() const;
+  // A search's chosen item, an index of what `search` returned for text(); valid once accepted.
+  size_t chosen() const;
 
  private:
   class Impl;
