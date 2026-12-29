@@ -68,7 +68,17 @@ ContentPackage::ContentPackage(KernelState* kernel_state, const std::string_view
     }
     REXSYS_DEBUG("Content package {} mounted as {} in place ({:.1f} ms)", rex::path_to_utf8(package_path), root_name_,
                  std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
-    fs->RegisterDevice(std::move(device));
+    std::unique_ptr<rex::filesystem::Device> mounted;
+    if (const auto* manager = kernel_state_->content_manager(); manager && manager->package_wrapper()) {
+      mounted = manager->package_wrapper()(std::move(device));
+      if (!mounted) {
+        REXSYS_ERROR("Content package {} cannot be used by this game", rex::path_to_utf8(package_path));
+        return;
+      }
+    } else {
+      mounted = std::move(device);
+    }
+    fs->RegisterDevice(std::move(mounted));
   } else {
     auto device = std::make_unique<rex::filesystem::HostPathDevice>(device_path_, package_path, false,
                                                                     /*allow_share_delete=*/true);

@@ -12,11 +12,13 @@
 #pragma once
 
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
 #include <unordered_map>
 #include <vector>
+#include <rex/filesystem/devices/stfs_container_device.h>
 #include <rex/math.h>
 #include <rex/memory.h>
 #include <rex/string/key.h>
@@ -205,6 +207,14 @@ class ContentManager {
   // The files of the content packages list, as listed last.
   std::vector<std::filesystem::path> ContentPackageFiles() const;
 
+  // A game's own view of its packages: every package file read in place is mounted as the device this returns for it,
+  // the package's own or one around it (a package of another game's, its files translated as they are read). Null: the
+  // package cannot be used. Set before the guest starts.
+  using PackageWrapper = std::function<std::unique_ptr<rex::filesystem::Device>(
+      std::unique_ptr<rex::filesystem::StfsContainerDevice>)>;
+  void set_package_wrapper(PackageWrapper wrapper) { package_wrapper_ = std::move(wrapper); }
+  const PackageWrapper& package_wrapper() const { return package_wrapper_; }
+
  private:
   // The packages of the list (ListContent fills it): the file name the guest knows each by -> its file.
   void ListContentPackages(uint32_t device_id, uint32_t title_id,
@@ -237,6 +247,7 @@ class ContentManager {
   std::unordered_map<string::string_key_case, ContentPackage*, string::string_key_case::Hash>
       open_packages_;
 
+  PackageWrapper package_wrapper_;
   mutable std::mutex content_packages_mutex_;
   std::unordered_map<std::string, std::filesystem::path> content_packages_;
 };
