@@ -124,6 +124,10 @@ void Sleep(std::chrono::duration<Rep, Period> duration) {
 // per-thread high-resolution waitable timer, falling back to Sleep().
 void PreciseSleep(std::chrono::microseconds duration);
 
+class WaitHandle;
+// PreciseSleep that on Windows also ends when `wake` (none if null) is signaled.
+void PreciseSleepOrWake(std::chrono::microseconds duration, const WaitHandle* wake);
+
 enum class SleepResult {
   kSuccess,
   kAlerted,

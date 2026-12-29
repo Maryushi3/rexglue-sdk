@@ -101,7 +101,9 @@ void Sleep(std::chrono::microseconds duration) {
   }
 }
 
-void PreciseSleep(std::chrono::microseconds duration) {
+void PreciseSleep(std::chrono::microseconds duration) { PreciseSleepOrWake(duration, nullptr); }
+
+void PreciseSleepOrWake(std::chrono::microseconds duration, const WaitHandle* wake) {
   if (duration.count() <= 0) {
     return;
   }
@@ -119,8 +121,9 @@ void PreciseSleep(std::chrono::microseconds duration) {
   if (timer.handle) {
     LARGE_INTEGER due;
     due.QuadPart = -LONGLONG(duration.count()) * 10;  // relative, 100 ns units
+    const HANDLE handles[] = {timer.handle, wake ? wake->native_handle() : nullptr};
     if (SetWaitableTimerEx(timer.handle, &due, 0, nullptr, nullptr, nullptr, 0) &&
-        WaitForSingleObject(timer.handle, INFINITE) == WAIT_OBJECT_0) {
+        WaitForMultipleObjects(wake ? 2 : 1, handles, FALSE, INFINITE) <= WAIT_OBJECT_0 + 1) {
       return;
     }
   }

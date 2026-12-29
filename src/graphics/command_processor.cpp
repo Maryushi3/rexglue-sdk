@@ -1180,13 +1180,13 @@ bool CommandProcessor::ExecutePacketType3_WAIT_REG_MEM(memory::RingBuffer* reade
   // Sleep; here rex::thread::Sleep yields below 1 ms and sleeps whole milliseconds above, and a millisecond's poll
   // cost frames (the usual poll's note above).
   uint32_t attempts = 0;
-  const auto back_off = [&attempts] {
+  const auto back_off = [this, &attempts] {
     constexpr uint32_t kYields = 16;
     if (attempts < kYields) {
       rex::thread::MaybeYield();
     } else {
-      rex::thread::PreciseSleep(
-          std::chrono::microseconds(attempts == kYields ? int64_t(50) : kWaitRegMemPollInterval));
+      rex::thread::PreciseSleepOrWake(
+          std::chrono::microseconds(attempts == kYields ? int64_t(50) : kWaitRegMemPollInterval), wait_wake_event_.get());
     }
     ++attempts;
   };
@@ -1243,7 +1243,7 @@ bool CommandProcessor::ExecutePacketType3_WAIT_REG_MEM(memory::RingBuffer* reade
           // value within microseconds. Sleeping wait / 0x100 ms (1 ms, and Windows rounds it up)
           // made every wait for a value the CPU writes a few hundred microseconds later last a
           // millisecond or two more, and the game's threads wait for the ring behind it.
-          rex::thread::PreciseSleep(std::chrono::microseconds(kWaitRegMemPollInterval));
+          rex::thread::PreciseSleepOrWake(std::chrono::microseconds(kWaitRegMemPollInterval), wait_wake_event_.get());
         }
         rex::thread::SyncMemory();
         ReturnFromWait();

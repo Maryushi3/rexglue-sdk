@@ -211,6 +211,8 @@ void PreciseSleep(std::chrono::microseconds duration) {
   Sleep(duration);
 }
 
+void PreciseSleepOrWake(std::chrono::microseconds duration, const WaitHandle*) { Sleep(duration); }
+
 // TODO(bwrsandman) Implement by allowing alert interrupts from IO operations
 thread_local bool alertable_state_ = false;
 bool DispatchCurrentThreadUserCallback();
