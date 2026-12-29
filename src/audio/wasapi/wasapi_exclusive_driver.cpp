@@ -37,6 +37,10 @@ REXCVAR_DEFINE_INT32(audio_wasapi_exclusive_buffer_ms, 10, "Audio",
                      "audio_wasapi_exclusive: how much sound is kept in the device's buffer, in milliseconds: less "
                      "is less delay, too little and a device that takes its sound in larger blocks plays gaps")
     .range(2, 50);
+REXCVAR_DEFINE_INT32(audio_wasapi_exclusive_buffer_max_ms, 0, "Audio",
+                     "audio_wasapi_exclusive: each time the device's buffer runs empty, keep a millisecond more in it, "
+                     "up to this many (0 = always audio_wasapi_exclusive_buffer_ms)")
+    .range(0, 50);
 REXCVAR_DEFINE_INT32(audio_wasapi_exclusive_queue, 0, "Audio",
                      "audio_wasapi_exclusive: the game's frames (5.3 ms each) queued for the device, in place of "
                      "audio_maxqframes (0 = the same; at least 4 there): exclusive output takes them steadily, so 2 "
@@ -190,6 +194,7 @@ class WasapiExclusiveDriver::Output {
 
   // Times the device's buffer was found empty (a gap played); the count last logged, and when.
   std::atomic<uint32_t> underruns_{0};
+  std::atomic<uint32_t> kept_ms_{0};  // kept in the buffer since the last
   std::mutex log_mutex_;
   uint32_t underruns_logged_ = 0;
   std::chrono::steady_clock::time_point underruns_logged_at_ = {};
@@ -257,9 +262,9 @@ void WasapiExclusiveDriver::Output::LogUnderruns() {
   }
   const auto now = std::chrono::steady_clock::now();
   if (now - underruns_logged_at_ >= std::chrono::seconds(10)) {
-    REXAPU_WARN("audio_wasapi_exclusive: the device's buffer ran empty ({} times so far): a larger "
-                "audio_wasapi_exclusive_buffer_ms may be needed",
-                underruns);
+    REXAPU_WARN("audio_wasapi_exclusive: the device's buffer ran empty ({} times so far, {} ms kept in it now): a "
+                "larger audio_wasapi_exclusive_buffer_ms may be needed",
+                underruns, kept_ms_.load(std::memory_order_relaxed));
     underruns_logged_ = underruns;
     underruns_logged_at_ = now;
   }
@@ -440,6 +445,12 @@ void WasapiExclusiveDriver::Output::RenderThread(std::promise<bool> opened) {
     if (ok && padding == 0) {
       // Empty before it was topped up: the device played a gap (logged by SubmitFrame: never on this thread).
       underruns_.fetch_add(1, std::memory_order_relaxed);
+      const uint32_t most = std::min<uint32_t>(
+          device.buffer_frames, uint32_t(REXCVAR_GET(audio_wasapi_exclusive_buffer_max_ms)) * kRate / 1000);
+      if (device.target_frames < most) {
+        device.target_frames = std::min(most, device.target_frames + kRate / 1000);
+      }
+      kept_ms_.store(device.target_frames * 1000 / kRate, std::memory_order_relaxed);
     }
     if (!ok || !Render(device, device.target_frames - padding)) {
       REXAPU_ERROR("audio_wasapi_exclusive: '{}' stopped taking sound (the device was removed or taken): silence",
@@ -537,7 +548,7 @@ void WasapiExclusiveDriver::NoteSilence(uint32_t samples) {
 
 uint32_t WasapiExclusiveDriver::QueuedFrames(uint32_t asked) const {
   const int32_t queue = REXCVAR_GET(audio_wasapi_exclusive_queue);
-  return queue >= 2 ? std::min(asked, uint32_t(queue)) : asked;
+  return queue >= 1 ? std::min(asked, uint32_t(queue)) : asked;
 }
 
 void WasapiExclusiveDriver::SubmitFrame(uint32_t frame_ptr) {
