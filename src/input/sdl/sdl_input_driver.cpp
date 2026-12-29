@@ -56,6 +56,12 @@ REXCVAR_DEFINE_STRING(gamepad_song_binds, "", "Input",
                       "orange=south, open=east, star=back|dpad, whammy=lstick|rstick; 'action=' puts it on nothing. "
                       "The whammy bar follows a trigger's or a stick's travel, a button's all or nothing. Start is the "
                       "menus' Start. A launcher writes it");
+REXCVAR_DEFINE_STRING(gamepad_effects_switch, "", "Input",
+                      "A guitar's five-way effects switch, which the game reads on an Xbox 360 Rock Band guitar's "
+                      "left trigger: controller=source entries separated by commas, a controller named as in "
+                      "gamepad_device_remap, source an axis (lx ly rx ry lt rt), a button of gamepad_remap's that "
+                      "goes to the next effect, or none. Without an entry: found by itself on a Rock Band guitar "
+                      "(Xbox 360, PlayStation 3, Wii, Xbox One)");
 REXCVAR_DEFINE_STRING(gamepad_whammy_calibration, "", "Input",
                       "Whammy bars a launcher calibrated: controller=axis:rest:full entries separated by commas, a "
                       "controller named as in gamepad_device_remap, axis one of lx ly rx ry lt rt, rest and full the "
@@ -431,6 +437,56 @@ SDLInputDriver::AxisCalibration AxisCalibrationFor(const std::string& text, std:
   return by_serial ? *by_serial : by_guid ? *by_guid : SDLInputDriver::AxisCalibration{};
 }
 
+// What an Xbox 360 Rock Band guitar's left trigger reads at the five notches of its effects switch (PlasticBand's
+// documentation: Docs/Instruments/5-Fret Guitar/Rock Band/General Notes.md).
+constexpr uint8_t kEffectsNotches[] = {0x17, 0x4B, 0x79, 0xAB, 0xE0};
+
+// gamepad_effects_switch's entry for a controller: its serial number's, else its GUID's.
+std::optional<SDLInputDriver::EffectsSwitch> EffectsSwitchFor(std::string_view serial, std::string_view guid) {
+  constexpr const char* kAxes[] = {"lx", "ly", "rx", "ry", "lt", "rt"};
+  std::optional<SDLInputDriver::EffectsSwitch> by_serial, by_guid;
+  ForEachPiece(REXCVAR_GET(gamepad_effects_switch), ',', [&](std::string_view entry) {
+    const size_t equals = entry.rfind('=');
+    if (equals == std::string_view::npos) {
+      return;
+    }
+    const std::string_view controller = Trim(entry.substr(0, equals));
+    const std::string_view source = Trim(entry.substr(equals + 1));
+    SDLInputDriver::EffectsSwitch effects;
+    effects.off = EqualsCI(source, "none");
+    for (int i = 0; i < int(std::size(kAxes)); ++i) {
+      if (EqualsCI(source, kAxes[i])) effects.axis = i;
+    }
+    if (!effects.off && effects.axis < 0) {
+      for (const InputName& n : kInputNames) {
+        if (EqualsCI(source, n.name)) effects.button = n.input;
+      }
+      if (effects.button < 0) {
+        REXLOG_WARN("gamepad_effects_switch: unknown source '{}'", source);
+        return;
+      }
+    }
+    if (!serial.empty() && EqualsCI(controller, serial)) {
+      by_serial = effects;
+    } else if (!guid.empty() && EqualsCI(controller, guid)) {
+      by_guid = effects;
+    }
+  });
+  return by_serial ? by_serial : by_guid;
+}
+
+// The notch an axis is at, or -1 for the middle: a PlayStation 3 or Wii guitar's switch goes back there (0x7F) a second
+// or two after it was moved, and its third notch is apart from it (0x96).
+int EffectsNotch(int axis, int32_t value) {
+  if (axis >= SDL_GAMEPAD_AXIS_LEFT_TRIGGER) {
+    value = value * 2 - 32768;
+  }
+  if (std::abs(value) < 700) {
+    return -1;
+  }
+  return std::clamp((value + 32768) / 257 / 51, 0, 4);
+}
+
 // A calibrated bar's position as the right stick's X: from -32768 at rest to 32767 all the way.
 int16_t CalibratedWhammy(const SDLInputDriver::AxisCalibration& calibration, int32_t value) {
   double t = double(value - calibration.rest) / double(calibration.full - calibration.rest);
@@ -461,6 +517,14 @@ constexpr char kPs3GuitarDirectInput[] =
 
 bool IsPs3Guitar(uint16_t vendor, uint16_t product) {
   return REXCVAR_GET(guitar_ps3_protocol) && vendor == 0x12BA && product == 0x0100;
+}
+
+// A Rock Band guitar for the PlayStation 3 or the Wii. SDL's PS3 driver reads its report as a DualShock 3's: its effects
+// switch comes as the right stick's Y (an Xbox 360 guitar's tilt), its tilt as R1 and its lower frets' flag as L2 (an
+// Xbox 360 guitar's effects switch), which there is the left stick's click. PlasticBand's documentation:
+// Docs/Instruments/5-Fret Guitar/Rock Band/PS3 and Wii.md.
+bool IsPs3RockBandGuitar(uint16_t vendor, uint16_t product) {
+  return (vendor == 0x12BA && product == 0x0200) || (vendor == 0x1BAD && (product == 0x0004 || product == 0x3010));
 }
 
 // A Rock Band drum kit for the Wii or the PlayStation 3, or the MIDI Pro-Adapter as one: with each hit it reports what
@@ -1342,6 +1406,12 @@ void SDLInputDriver::OnControllerDeviceAddedLocked(const SDL_Event& event) {
     state.whammy_unknown = true;
     state.state.gamepad.thumb_rx = INT16_MIN;
   }
+  if (IsPs3RockBandGuitar(SDL_GetGamepadVendor(controller), SDL_GetGamepadProduct(controller))) {
+    state.ps3_rb_guitar = true;
+    state.effects.axis = SDL_GAMEPAD_AXIS_RIGHTY;
+    REXLOG_INFO("SDL OnControllerDeviceAdded: a Rock Band guitar for the Wii or the PlayStation 3: its effects switch, "
+                "tilt and lower frets as an Xbox 360 guitar's.");
+  }
   if (IsPs3RockBandDrums(SDL_GetGamepadVendor(controller), SDL_GetGamepadProduct(controller))) {
     state.ps3_drums = true;
     REXLOG_INFO("SDL OnControllerDeviceAdded: a Rock Band drum kit for the Wii or the PlayStation 3: its pad and cymbal "
@@ -1349,8 +1419,10 @@ void SDLInputDriver::OnControllerDeviceAddedLocked(const SDL_Event& event) {
   }
   if (IsGameInputRockBandGuitar(controller)) {
     // Played as an Xbox 360 guitar: its tilt as the right stick's Y (the report's byte, or SDL's button without this
-    // driver's GameInput), its right shoulder, pickup selector and lower frets' trigger left out.
+    // driver's GameInput), its right shoulder, and lower frets' trigger left out; its
+    // pickup selector, five steps from 0 on SDL's right stick's Y, as the effects switch.
     state.gip_guitar = true;
+    state.effects.axis = SDL_GAMEPAD_AXIS_RIGHTY;
     if (state.tilt.axis < 0) {
       state.tilt = kGipGuitarTilt;
     }
@@ -1359,11 +1431,18 @@ void SDLInputDriver::OnControllerDeviceAddedLocked(const SDL_Event& event) {
     }
     const std::optional<uint8_t> tilt = gameinput::ReadGuitarTilt(state.gip_device);
     REXLOG_INFO("SDL OnControllerDeviceAdded: an Xbox One guitar read through GameInput: its tilt as the right "
-                "stick's Y ({}), its right shoulder (SDL's tilt), pickup selector and lower frets' trigger left out.",
+                "stick's Y ({}), its right shoulder (SDL's tilt) and lower frets' trigger left out.",
                 state.gip_device ? fmt::format("its report's byte, 0x{:02X} now, from 0x{:02X} level to 0x{:02X} tilted",
                                                tilt.value_or(0), state.tilt.rest, state.tilt.full)
                 : state.tilt.axis == kGipTiltSource ? std::string("SDL's tilt button: the GameInput device was not found")
                                                     : std::string("gamepad_tilt_calibration's source"));
+  }
+  if (const auto effects = EffectsSwitchFor(serial ? serial : "", guid_text)) {
+    state.effects = *effects;
+    REXLOG_INFO("SDL OnControllerDeviceAdded: effects switch (gamepad_effects_switch): {}.",
+                effects->off         ? std::string("none")
+                : effects->axis >= 0 ? fmt::format("SDL axis {}", effects->axis)
+                                     : fmt::format("the next effect with input {}", effects->button));
   }
   controllers_.push_back(state);
 
@@ -1420,6 +1499,17 @@ void SDLInputDriver::OnControllerDeviceAxisMotionLocked(const SDL_Event& event) 
   if (controller.tilt.axis == event.gaxis.axis) {
     pad.thumb_ry = CalibratedTilt(controller.tilt, event.gaxis.value);
   }
+  if (controller.effects.axis == event.gaxis.axis) {
+    if (const int notch = EffectsNotch(event.gaxis.axis, event.gaxis.value);
+        notch >= 0 && notch != controller.effects.notch) {
+      if (controller.effects.notch < 0) {
+        REXLOG_INFO("SDL: device {}'s effects switch reported its first position, {} of 5.",
+                    static_cast<uint64_t>(controller.id), notch + 1);
+      }
+      controller.effects.notch = notch;
+      ApplyRemap(controller);
+    }
+  }
   switch (event.gaxis.axis) {
     case SDL_GAMEPAD_AXIS_LEFTX:
       pad.thumb_lx = event.gaxis.value;
@@ -1451,12 +1541,25 @@ void SDLInputDriver::OnControllerDeviceAxisMotionLocked(const SDL_Event& event) 
       if (controller.tilt.axis >= 0) {
         break;  // the calibrated tilt's, above
       }
+      if (controller.ps3_rb_guitar || controller.effects.axis == SDL_GAMEPAD_AXIS_RIGHTY) {
+        break;  // the effects switch
+      }
       pad.thumb_ry = ~event.gaxis.value;
       break;
     // The triggers go through gamepad_remap, like the buttons.
     case SDL_GAMEPAD_AXIS_LEFT_TRIGGER:
       if (controller.gip_guitar) {
         break;  // its lower frets held, which also press their frets: an Xbox 360 guitar has no trigger
+      }
+      if (controller.ps3_rb_guitar) {
+        // Its lower frets held: an Xbox 360 guitar's left stick's click.
+        if (event.gaxis.value > 16384) {
+          controller.physical_buttons |= Bit(SDL_GAMEPAD_BUTTON_LEFT_STICK);
+        } else {
+          controller.physical_buttons &= ~Bit(SDL_GAMEPAD_BUTTON_LEFT_STICK);
+        }
+        ApplyRemap(controller);
+        break;
       }
       controller.physical_triggers[0] = static_cast<uint8_t>(event.gaxis.value >> 7);
       ApplyRemap(controller);
@@ -1512,6 +1615,10 @@ void SDLInputDriver::OnControllerDeviceButtonChangedLocked(const SDL_Event& even
     }
     return;
   }
+  if (controller.ps3_rb_guitar && controller.tilt.axis < 0 &&
+      event.gbutton.button == SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER) {
+    controller.state.gamepad.thumb_ry = event.gbutton.down ? 32767 : 0;  // its tilt
+  }
   // The controller's own button; the guest's follow from gamepad_remap (the standard layout by default).
   const uint8_t button = controller.ps3_drums ? XboxDrumButton(event.gbutton.button) : event.gbutton.button;
   if (event.gbutton.down) {
@@ -1559,7 +1666,19 @@ void SDLInputDriver::ApplyRemap(ControllerState& state) {
     buttons &= ~uint16_t(X_INPUT_GAMEPAD_GUIDE);
   }
   state.state.gamepad.buttons = buttons;
-  state.state.gamepad.left_trigger = trigger(state.sources[kLT]);
+  // The effects switch: on a button, each press goes on to the next effect, from the game's none at first.
+  EffectsSwitch& effects = state.effects;
+  if (effects.button >= 0) {
+    const bool held = pressed(Bit(effects.button));
+    if (held && !effects.held) {
+      effects.notch = (effects.notch < 0 ? 4 : effects.notch) + 1;
+      if (effects.notch > 4) effects.notch = 0;
+    }
+    effects.held = held;
+  }
+  const bool own_switch = effects.off || effects.axis >= 0 || effects.button >= 0;
+  state.state.gamepad.left_trigger =
+      !own_switch ? trigger(state.sources[kLT]) : effects.notch >= 0 ? kEffectsNotches[effects.notch] : uint8_t(0);
   state.state.gamepad.right_trigger = trigger(state.sources[kRT]);
 }
 

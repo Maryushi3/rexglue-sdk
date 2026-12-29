@@ -52,6 +52,16 @@ class SDLInputDriver final : public InputDriver, public rex::ui::WindowListener 
   // and the whammy bar.
   static constexpr int kSongActions = 8;
 
+  // A guitar's five-way effects switch, given to the guest as an Xbox 360 Rock Band guitar's: the left trigger at one
+  // of five values. On an axis, or a button that goes to the next effect; neither: the left trigger as it is.
+  struct EffectsSwitch {
+    int axis = -1;     // SDL_GamepadAxis
+    int button = -1;   // SDL_GamepadButton, or a trigger as gamepad_remap counts them
+    bool off = false;  // no switch: the left trigger at rest
+    int notch = -1;    // 0 to 4; -1 until the switch or the button is first moved or pressed
+    bool held = false;
+  };
+
   // A whammy bar or a tilt a launcher calibrated (gamepad_whammy_calibration, gamepad_tilt_calibration): the
   // SDL_GamepadAxis it is on, or past them the accelerometer's axis, and that source's value at rest and at its other
   // end (an accelerometer's in thousandths of m/s2).
@@ -126,6 +136,10 @@ class SDLInputDriver final : public InputDriver, public rex::ui::WindowListener 
     // The tilt's raw values seen so far and those last logged, for the log.
     bool gip_tilt_seen;
     uint8_t gip_tilt_low, gip_tilt_high, gip_tilt_logged_low, gip_tilt_logged_high;
+    // A Rock Band guitar for the Wii or the PlayStation 3 (SDL's PS3 protocol).
+    bool ps3_rb_guitar = false;
+    // Its effects switch (gamepad_effects_switch).
+    EffectsSwitch effects;
   };
 
   // WindowListener
