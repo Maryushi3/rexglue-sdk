@@ -207,6 +207,9 @@ class ContentManager {
   // The files of the content packages list, as listed last.
   std::vector<std::filesystem::path> ContentPackageFiles() const;
 
+  // The folders of the running title's downloadable content: packages extracted, or made as folders.
+  std::vector<std::filesystem::path> ContentPackageFolders();
+
   // A game's own view of its packages: every package file read in place is mounted as the device this returns for it,
   // the package's own or one around it (a package of another game's, its files translated as they are read). Null: the
   // package cannot be used. Set before the guest starts.

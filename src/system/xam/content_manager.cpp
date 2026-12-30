@@ -323,6 +323,15 @@ std::vector<std::filesystem::path> ContentManager::ContentPackageFiles() const {
   return files;
 }
 
+std::vector<std::filesystem::path> ContentManager::ContentPackageFolders() {
+  const auto root = ResolvePackageRoot(0, XContentType::kMarketplaceContent);
+  std::vector<std::filesystem::path> folders;
+  for (const auto& info : rex::filesystem::ListFiles(root)) {
+    if (info.type == rex::filesystem::FileInfo::Type::kDirectory) folders.push_back(root / info.name);
+  }
+  return folders;
+}
+
 std::filesystem::path ContentManager::ContentPackageFile(const std::string& file_name) const {
   std::lock_guard lock(content_packages_mutex_);
   auto it = content_packages_.find(file_name);
